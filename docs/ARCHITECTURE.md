@@ -1,4 +1,4 @@
-# Ouroboros v6.12.0 — Architecture & Reference
+# Ouroboros v6.12.1 — Architecture & Reference
 
 This file is NOT a changelog. Version history lives in README.md, git tags, and commit log.
 
@@ -996,8 +996,8 @@ Runtime floors:
 
 | Surface | Output-token budget |
 |---------|---------------------|
-| `LLMClient.chat()` / `chat_async()` defaults | 65,536 |
-| Main task loop (`loop_llm_call.MAIN_LOOP_MAX_TOKENS`) | 65,536 |
+| `LLMClient.chat()` / `chat_async()` defaults | 32,768 |
+| Main task loop (`loop_llm_call.MAIN_LOOP_MAX_TOKENS`) | 32,768 |
 | `LLMClient.vision_query()` and VLM tools (`analyze_screenshot`, `vlm_query`) | 32,768 |
 | Review synthesis dedup | 16,384 |
 | Chat block consolidation, era compression, scratchpad consolidation | 16,384 |

@@ -23,7 +23,7 @@ from ouroboros.utils import append_jsonl, emit_log_event, sanitize_tool_result_f
 
 log = logging.getLogger(__name__)
 
-MAIN_LOOP_MAX_TOKENS = 65_536
+MAIN_LOOP_MAX_TOKENS = 32_768
 
 
 def _emit_live_log(event_queue: Optional[queue.Queue], payload: Dict[str, Any]) -> None:

@@ -26,15 +26,15 @@ def test_llm_client_default_max_tokens():
     import inspect
     from ouroboros.llm import LLMClient
 
-    assert inspect.signature(LLMClient.chat).parameters["max_tokens"].default >= 65_536
-    assert inspect.signature(LLMClient.chat_async).parameters["max_tokens"].default >= 65_536
+    assert inspect.signature(LLMClient.chat).parameters["max_tokens"].default >= 32_768
+    assert inspect.signature(LLMClient.chat_async).parameters["max_tokens"].default >= 32_768
 
 
 def test_main_loop_explicit_max_tokens():
-    """The task loop must pin the same 64K output budget even if client defaults move."""
+    """The task loop must pin the same 32K output budget even if client defaults move."""
     from ouroboros.loop_llm_call import MAIN_LOOP_MAX_TOKENS
 
-    assert MAIN_LOOP_MAX_TOKENS >= 65_536
+    assert MAIN_LOOP_MAX_TOKENS >= 32_768
 
 
 def test_vision_query_default_max_tokens():

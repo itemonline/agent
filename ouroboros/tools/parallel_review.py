@@ -169,7 +169,6 @@ def run_parallel_review(ctx, commit_message, *, goal="", scope="", review_rebutt
             scope_result = scope_fut.result()
         except Exception as e:
             log.warning("Scope future raised unexpected exception: %s", e)
-            from ouroboros.tools.scope_review import ScopeReviewResult
             scope_result = ScopeReviewResult(blocked=True, block_message=(
                 f"⚠️ SCOPE_REVIEW_BLOCKED: Scope review future crashed — {e}\nFix the issue and retry."
             ))

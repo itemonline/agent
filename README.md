@@ -7,7 +7,7 @@
 [![Linux](https://img.shields.io/badge/Linux-x86__64-orange.svg)](https://github.com/razzant/ouroboros/releases)
 [![Windows](https://img.shields.io/badge/Windows-x64-blue.svg)](https://github.com/razzant/ouroboros/releases)
 [![OuroborosHub](https://img.shields.io/badge/OuroborosHub-skills%20marketplace-8A2BE2.svg)](https://github.com/razzant/OuroborosHub)
-[![Version 6.12.0](https://img.shields.io/badge/version-6.12.0-green.svg)](VERSION)
+[![Version 6.12.1](https://img.shields.io/badge/version-6.12.1-green.svg)](VERSION)
 
 A self-modifying AI agent that writes its own code, rewrites its own mind, and evolves autonomously. Born February 16, 2026.
 
@@ -512,6 +512,7 @@ the contribution guide only routes to those sources.
 
 | Version | Date | Description |
 |---------|------|-------------|
+| 6.12.1 | 2026-06-04 | **patch: fix context overflow & scope-review crash.** Lower `MAIN_LOOP_MAX_TOKENS` to 32K to prevent 141K+65K > 206K provider 400 crashes on local models. Fix `ScopeReviewResult` unbound variable in `parallel_review.py` that blocked every scope review. Update ARCHITECTURE token budget table to match actual runtime values. |
 | 6.12.0 | 2026-06-03 | **release: QA hardening.** Marketplace auto-renames a ClawHub skill whose name collides with another bucket (e.g. native `weather` → `weather-clawhub`) and maps registry 404→404/429→429; instruction skills gain an LLM-first "Make runnable" repair affordance. Scope review reserves output headroom inside the 1M reviewer window (the 920K prompt SSOT is unchanged) so an oversize prompt routes to the existing non-blocking skip instead of a hard provider 400. `/evolve stop` now breaks the hard-timeout auto-retry chain and cancels the running evolution worker; abnormal task termination reconstructs cost/rounds from durable `llm_usage` instead of recording zeros. The pytest preflight guarantees process-tree teardown (no orphaned CPU hogs) with a configurable `OUROBOROS_PREFLIGHT_TIMEOUT_SEC`, and worker log lines now stream to the dashboard with reload backfill. |
 | 6.11.0-rc.2 | 2026-06-02 | **rc(evolution): finish release-gate fixes.** Fixes the prerelease tag workflow regressions from rc.1 by making Claude advisory child signal names stable on Windows and aligning UI smoke's child server `OUROBOROS_SETTINGS_PATH` with its isolated data directory, so tag-triggered full matrix and smoke checks exercise the intended configured runtime instead of onboarding. |
 | 6.11.0-rc.1 | 2026-06-02 | **rc(evolution): stabilize autonomous self-modification.** Adds hermetic reviewed-change pytest preflight in disposable worktrees, blocks tests from mutating live repo/data, preserves active evolution work with transaction-linked rescue refs instead of autonomous reset, treats reviewed local commits as the durability boundary with optional `origin` push, and isolates Claude SDK advisory crashes so child aborts return structured review errors instead of killing workers. |
