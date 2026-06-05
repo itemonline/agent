@@ -16,9 +16,9 @@ def test_review_query_model_max_tokens():
 
 
 def test_scope_review_max_tokens():
-    """scope_review.py _SCOPE_MAX_TOKENS must be ≥100000."""
+    """scope_review.py _SCOPE_MAX_TOKENS must be ≤50000 so smaller models (~206K context) don't overflow."""
     from ouroboros.tools.scope_review import _SCOPE_MAX_TOKENS
-    assert _SCOPE_MAX_TOKENS >= 100_000
+    assert _SCOPE_MAX_TOKENS <= 50_000
 
 
 def test_llm_client_default_max_tokens():
