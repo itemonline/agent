@@ -782,31 +782,76 @@ def build_llm_messages(
 
     memory.ensure_files()
 
-    # Lazy doc loading: for simple conversations (short direct-chat), skip heavy
-    # docs (ARCHITECTURE, DEVELOPMENT, README, CHECKLISTS) to save ~40-60K tokens.
-    # These docs are accessible via read_file when needed (P7 Minimalism).
+    # Tiered lazy doc loading (P7 Minimalism): three levels of context.
+    # These docs are accessible via read_file when needed.
+    #
+    #   Tier 0 — simple chat:   no heavy docs at all
+    #   Tier 1 — default:       ARCHITECTURE.md only (operational map)
+    #   Tier 2 — heavy:         all docs (ARCHITECTURE + DEVELOPMENT + README + CHECKLISTS)
+    #
+    # Savings vs loading all docs: ~59K chars saved on tier 1, ~104K on tier 0.
     task_text = (task.get("text", "") or "").strip()
+    task_type = (task.get("type", "") or "").lower()
+    low_text = task_text.lower()
+
+    # Tier 0: short, non-command, non-code chat
     is_simple_chat = (
         len(task_text) < 200
         and not task_text.startswith("/")
-        and not any(kw in task_text.lower() for kw in (
+        and not any(kw in low_text for kw in (
             "code", "fix", "implement", "commit", "test", "debug", "review",
             "plan", "deploy", "build", "install", "refactor", "architecture",
+            "optimize", "context", "window", "token", "translate", "i18n",
+            "перевод", "оптимизация", "контекст", "рефакторинг",
         ))
     )
-    full_docs = not is_simple_chat
+
+    # Tier 2: heavy tasks that genuinely need all governance docs
+    is_heavy_task = (
+        task_type in ("evolution", "consciousness", "deep_review", "plan", "deploy")
+        or any(kw in low_text for kw in (
+            "evolution", "refactor", "architecture", "design", "deep review",
+            "restructure", "self-creat", "constitutional", "immune system",
+        ))
+    )
+
+    if is_simple_chat:
+        doc_level = 0  # no docs
+    elif is_heavy_task:
+        doc_level = 2  # all docs
+    else:
+        doc_level = 1  # ARCHITECTURE.md only
 
     static_parts = [base_prompt, "## BIBLE.md\n\n" + bible_md]
-    if full_docs:
+    skipped_docs = []
+
+    # ARCHITECTURE.md — loaded at tier 1+
+    if doc_level >= 1:
         arch_md = safe_read(env.repo_path("docs/ARCHITECTURE.md"))
-        dev_guide_md = safe_read(env.repo_path("docs/DEVELOPMENT.md"))
-        readme_md = safe_read(env.repo_path("README.md"))
-        checklists_md = safe_read(env.repo_path("docs/CHECKLISTS.md"))
     else:
         arch_md = ""
+        skipped_docs.append("ARCHITECTURE.md")
+
+    # DEVELOPMENT.md — loaded at tier 2 only
+    if doc_level >= 2:
+        dev_guide_md = safe_read(env.repo_path("docs/DEVELOPMENT.md"))
+    else:
         dev_guide_md = ""
+        skipped_docs.append("DEVELOPMENT.md")
+
+    # README.md — loaded at tier 2 only
+    if doc_level >= 2:
+        readme_md = safe_read(env.repo_path("README.md"))
+    else:
         readme_md = ""
+        skipped_docs.append("README.md")
+
+    # CHECKLISTS.md — loaded at tier 2 only
+    if doc_level >= 2:
+        checklists_md = safe_read(env.repo_path("docs/CHECKLISTS.md"))
+    else:
         checklists_md = ""
+        skipped_docs.append("CHECKLISTS.md")
 
     for header, text in (
         ("ARCHITECTURE.md", arch_md),
@@ -816,11 +861,11 @@ def build_llm_messages(
     ):
         if text.strip():
             static_parts.append(f"## {header}\n\n{text}")
-    if not full_docs:
+    if skipped_docs:
         static_parts.append(
             "## ⚠️ LAZY DOCS\n\n"
-            "Heavy documentation (ARCHITECTURE.md, DEVELOPMENT.md, README.md, CHECKLISTS.md) "
-            "was not loaded for this simple conversation. Use read_file if you need them."
+            f"Documentation not loaded (doc_level={doc_level}): {', '.join(skipped_docs)}. "
+            "Use read_file if you need them."
         )
     static_text = "\n\n".join(static_parts)
 

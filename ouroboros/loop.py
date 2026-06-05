@@ -879,11 +879,10 @@ def run_llm_loop(
 
             if msg is None:
                 # Auto-recovery: if failure was a context overflow, compact aggressively and retry
-                last_error = str(accumulated_usage.get("_last_llm_error", "")).lower()
-                is_overflow_failure = any(
-                    sig in last_error
-                    for sig in ["context length", "input tokens", "max_tokens", "too many tokens", "exceeds"]
-                )
+                from ouroboros.loop_llm_call import _is_context_overflow_error
+                last_error_str = str(accumulated_usage.get("_last_llm_error", ""))
+                # Wrap the error string so _is_context_overflow_error can detect it
+                is_overflow_failure = bool(last_error_str) and _is_context_overflow_error(Exception(last_error_str))
                 if is_overflow_failure and round_idx < MAX_ROUNDS - 1:
                     emit_progress("⚠️ Context overflow detected — auto-compacting and continuing.")
                     append_jsonl(drive_logs / "events.jsonl", {
@@ -891,7 +890,7 @@ def run_llm_loop(
                         "type": "loop_context_recovery",
                         "task_id": task_id,
                         "round": round_idx,
-                        "error_hint": last_error[:200],
+                        "error_hint": last_error_str[:200],
                     })
                     # Aggressive compaction: keep only the last 10 tool rounds
                     from ouroboros.context_compaction import compact_tool_history

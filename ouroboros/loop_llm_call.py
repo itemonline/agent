@@ -24,7 +24,7 @@ from ouroboros.utils import append_jsonl, emit_log_event, sanitize_tool_result_f
 
 log = logging.getLogger(__name__)
 
-MAIN_LOOP_MAX_TOKENS = 32_768
+MAIN_LOOP_MAX_TOKENS = 28_000
 # Conservative floor: never go below this even when squeezing.
 _CONTEXT_OVERFLOW_MIN_TOKENS = 4_096
 
@@ -72,22 +72,31 @@ def _compute_retry_max_tokens(e: Exception) -> Optional[int]:
 
 
 def _is_context_overflow_error(e: Exception) -> bool:
-    """Check if an LLM error is caused by context/token limit overflow."""
+    """Check if an LLM error is caused by context/token limit overflow.
+
+    Uses only literal substrings that actually appear in real provider errors.
+    Regex patterns with .* would never match via `in` (literal match),
+    so we use re.search for patterns and exact literals for simple strings.
+    """
     import re
     error_str = " ".join(str(e).lower().split())
+    # Literal substrings that appear in real overflow errors from providers
     literal_sigs = [
         "context length",
         "input tokens",
         "max_tokens",
         "too many tokens",
         "exceeds",
-    ]
-    regex_sigs = [
-        r"max\s*\.\s*tokens",
-        r"you passed\s*\.\s*input tokens and requested",
+        "you passed",
+        "requested",
     ]
     if any(sig in error_str for sig in literal_sigs):
         return True
+    # Regex patterns (only reached if literals didn't match)
+    regex_sigs = [
+        r"max\s*.*\s*tokens",
+        r"passed\s*\d+\s+tokens\s+and\s+requested",
+    ]
     return any(re.search(sig, error_str) for sig in regex_sigs)
 
 
