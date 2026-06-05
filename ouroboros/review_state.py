@@ -1349,8 +1349,18 @@ def format_status_section(state: AdvisoryReviewState, repo_dir: Optional[pathlib
                 lines.append(f"    evidence={evidence}")
 
     if attempts:
-        lines.append("\n### Recent reviewed attempts")
-        for item in attempts:
+        # Compress: show only the 5 most recent attempts; summarize older ones.
+        max_recent = 5
+        older = attempts[:-max_recent] if len(attempts) > max_recent else []
+        recent = attempts[-max_recent:]
+        if older:
+            older_status_counts = {}
+            for item in older:
+                s = item.status or "unknown"
+                older_status_counts[s] = older_status_counts.get(s, 0) + 1
+            lines.append(f"\n### Older reviewed attempts ({len(older)} total: {', '.join(f'{k}={v}' for k, v in older_status_counts.items())})")
+        lines.append("\n### Recent reviewed attempts" if not older else "")
+        for item in recent:
             tool = item.tool_name or _DEFAULT_TOOL_NAME
             num = int(item.attempt or 0)
             label = f"{tool}#{num}" if num else tool

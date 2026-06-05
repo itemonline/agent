@@ -51,7 +51,7 @@ from ouroboros.utils import run_cmd, utc_now_iso, append_jsonl, estimate_tokens
 log = logging.getLogger(__name__)
 
 _SCOPE_MODEL_DEFAULT = "openai/gpt-5.5"
-_SCOPE_MAX_TOKENS = 50_000  # output tokens (reduced from 100K so models with ~206K context don't overflow: 106K input + 50K output = 156K < 206K)
+_SCOPE_MAX_TOKENS = 30_000  # output tokens (reduced from 50K so models with ~206K context don't overflow: 156K input + 30K output = 186K < 206K)
 _SCOPE_REVIEW_SLOT_TIMEOUT_SEC = 900
 
 # Budget gate: estimate_tokens under-counts real tokens, so this non-blocking

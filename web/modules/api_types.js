@@ -242,4 +242,4 @@
  * @property {string=} error
  */
 
-export const GATEWAY_CONTRACT_VERSION = '6.12.2';
+export const GATEWAY_CONTRACT_VERSION = '6.12.4';

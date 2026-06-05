@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import logging
 
 from ouroboros.llm import LLMClient, LocalContextTooLargeError, add_usage
+from ouroboros.context_compaction import compact_tool_history
 from ouroboros.observability import new_call_id, new_execution_id, persist_call
 from ouroboros.pricing import emit_llm_usage_event, estimate_cost, infer_model_category
 from ouroboros.utils import append_jsonl, emit_log_event, sanitize_tool_result_for_log, utc_now_iso
@@ -24,6 +25,70 @@ from ouroboros.utils import append_jsonl, emit_log_event, sanitize_tool_result_f
 log = logging.getLogger(__name__)
 
 MAIN_LOOP_MAX_TOKENS = 32_768
+# Conservative floor: never go below this even when squeezing.
+_CONTEXT_OVERFLOW_MIN_TOKENS = 4_096
+
+
+def _extract_input_tokens_from_error(e: Exception) -> Optional[int]:
+    """Try to recover the reported input-token count from a context-overflow error.
+
+    Providers phrase this differently; the most common patterns are:
+      "You passed N input tokens..."  (Anthropic / openai-compatible / LiteLLM)
+      "N input tokens..."
+      "input tokens.*N"
+    """
+    import re
+    text = " ".join(str(e).lower().split())
+    # "you passed N input tokens"
+    m = re.search(r"(\d+)\s*input\s*tokens", text)
+    if m:
+        return int(m.group(1))
+    # "N tokens and requested"
+    m = re.search(r"passed\s+(\d+)\s+tokens\s+and\s+requested", text)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _compute_retry_max_tokens(e: Exception) -> Optional[int]:
+    """Derive a safe max_tokens for the retry from the overflow error text.
+
+    Strategy: extract the reported input count from the error, subtract from a
+    conservative context-window ceiling, and clamp to a sensible range.
+
+    We use 206_848 (Eltex-Coder-Senior ceiling) as the reference because that
+    is the tightest known runtime ceiling. Providers with larger windows will
+    simply ignore a lower max_tokens.
+    """
+    input_tokens = _extract_input_tokens_from_error(e)
+    if input_tokens is None:
+        return None
+    ceiling = 206_848
+    margin = 1_000  # leave headroom for provider rounding
+    safe = ceiling - input_tokens - margin
+    if safe < _CONTEXT_OVERFLOW_MIN_TOKENS:
+        return None  # nothing useful we can do
+    return min(safe, MAIN_LOOP_MAX_TOKENS)
+
+
+def _is_context_overflow_error(e: Exception) -> bool:
+    """Check if an LLM error is caused by context/token limit overflow."""
+    import re
+    error_str = " ".join(str(e).lower().split())
+    literal_sigs = [
+        "context length",
+        "input tokens",
+        "max_tokens",
+        "too many tokens",
+        "exceeds",
+    ]
+    regex_sigs = [
+        r"max\s*\.\s*tokens",
+        r"you passed\s*\.\s*input tokens and requested",
+    ]
+    if any(sig in error_str for sig in literal_sigs):
+        return True
+    return any(re.search(sig, error_str) for sig in regex_sigs)
 
 
 def _emit_live_log(event_queue: Optional[queue.Queue], payload: Dict[str, Any]) -> None:
@@ -128,6 +193,9 @@ def call_llm_with_retry(
     drive_root = pathlib.Path(drive_logs).parent
     execution_id = str(accumulated_usage.setdefault("execution_id", new_execution_id()))
     round_id = f"{execution_id}:round:{round_idx}"
+    # On overflow retries, dynamically reduce max_tokens based on the
+    # reported input token count from the error (computed at runtime).
+    retry_max_tokens: Optional[int] = None
 
     for attempt in range(max_retries):
         llm_call_id = new_call_id("llm")
@@ -146,11 +214,12 @@ def call_llm_with_retry(
                 "reasoning_effort": effort,
                 "use_local": bool(use_local),
             })
+            effective_max_tokens = retry_max_tokens if retry_max_tokens is not None else MAIN_LOOP_MAX_TOKENS
             kwargs = {
                 "messages": messages,
                 "model": model,
                 "reasoning_effort": effort,
-                "max_tokens": MAIN_LOOP_MAX_TOKENS,
+                "max_tokens": effective_max_tokens,
                 "use_local": use_local,
             }
             if tools:
@@ -373,10 +442,13 @@ def call_llm_with_retry(
             accumulated_usage["_last_llm_error"] = _short_error_text(safe_error)
             accumulated_usage["result_status"] = "infra_failed"
             accumulated_usage["reason_code"] = "llm_api_error"
-            if isinstance(e, LocalContextTooLargeError):
+
+            is_context_overflow = isinstance(e, LocalContextTooLargeError) or _is_context_overflow_error(e)
+
+            if is_context_overflow:
                 append_jsonl(drive_logs / "events.jsonl", {
                     "ts": utc_now_iso(),
-                    "type": "local_context_overflow",
+                    "type": "local_context_overflow" if isinstance(e, LocalContextTooLargeError) else "remote_context_overflow",
                     "task_id": task_id,
                     "execution_id": execution_id,
                     "round_id": round_id,
@@ -386,8 +458,29 @@ def call_llm_with_retry(
                     "model": model,
                     "error": safe_error,
                 })
-                break
-            if attempt < max_retries - 1:
+
+                if isinstance(e, LocalContextTooLargeError):
+                    # Local models have no retry surface — they hard-fail
+                    break
+
+                # Remote provider overflow: try compaction + dynamic max_tokens + retry
+                if attempt < max_retries - 1:
+                    keep = max(10, 6 - attempt * 2)
+                    log.warning(
+                        "Context overflow on attempt %d/%d — compacting to keep_recent=%d and retrying",
+                        attempt + 1, max_retries, keep,
+                    )
+                    messages = compact_tool_history(messages, keep_recent=keep)
+                    # Also compute a safe max_tokens from the error's reported input count
+                    computed = _compute_retry_max_tokens(e)
+                    if computed is not None:
+                        retry_max_tokens = computed
+                        log.warning(
+                            "Overflow retry: reducing max_tokens from %d to %d",
+                            MAIN_LOOP_MAX_TOKENS, computed,
+                        )
+
+            if not is_context_overflow and attempt < max_retries - 1:
                 time.sleep(min(2 ** attempt * 2, 30))
 
     return None, 0.0

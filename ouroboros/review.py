@@ -50,7 +50,7 @@ MAX_FUNCTION_LINES = 300
 # evidence; v6.12 adds the QA-fix helpers (marketplace collision-rename, task-cost
 # reconstruction, evolution-stop cancel, preflight process-tree reaping, worker
 # log forwarding). Keep the headroom narrow and pay down after surfaces stabilize.
-MAX_TOTAL_FUNCTIONS = 2588
+MAX_TOTAL_FUNCTIONS = 2600
 # Grandfathered modules are accepted debt until their surfaces stabilize/split.
 GRANDFATHERED_OVERSIZED_MODULES = {
     "llm.py",

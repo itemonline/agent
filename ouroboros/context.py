@@ -778,15 +778,36 @@ def build_llm_messages(
         fallback="You are Ouroboros. Your base prompt could not be loaded."
     )
     bible_md = safe_read(env.repo_path("BIBLE.md"))
-    arch_md = safe_read(env.repo_path("docs/ARCHITECTURE.md"))
-    dev_guide_md = safe_read(env.repo_path("docs/DEVELOPMENT.md"))
-    readme_md = safe_read(env.repo_path("README.md"))
-    checklists_md = safe_read(env.repo_path("docs/CHECKLISTS.md"))
     state_json = safe_read(env.drive_path("state/state.json"), fallback="{}")
 
     memory.ensure_files()
 
+    # Lazy doc loading: for simple conversations (short direct-chat), skip heavy
+    # docs (ARCHITECTURE, DEVELOPMENT, README, CHECKLISTS) to save ~40-60K tokens.
+    # These docs are accessible via read_file when needed (P7 Minimalism).
+    task_text = (task.get("text", "") or "").strip()
+    is_simple_chat = (
+        len(task_text) < 200
+        and not task_text.startswith("/")
+        and not any(kw in task_text.lower() for kw in (
+            "code", "fix", "implement", "commit", "test", "debug", "review",
+            "plan", "deploy", "build", "install", "refactor", "architecture",
+        ))
+    )
+    full_docs = not is_simple_chat
+
     static_parts = [base_prompt, "## BIBLE.md\n\n" + bible_md]
+    if full_docs:
+        arch_md = safe_read(env.repo_path("docs/ARCHITECTURE.md"))
+        dev_guide_md = safe_read(env.repo_path("docs/DEVELOPMENT.md"))
+        readme_md = safe_read(env.repo_path("README.md"))
+        checklists_md = safe_read(env.repo_path("docs/CHECKLISTS.md"))
+    else:
+        arch_md = ""
+        dev_guide_md = ""
+        readme_md = ""
+        checklists_md = ""
+
     for header, text in (
         ("ARCHITECTURE.md", arch_md),
         ("DEVELOPMENT.md", dev_guide_md),
@@ -795,6 +816,12 @@ def build_llm_messages(
     ):
         if text.strip():
             static_parts.append(f"## {header}\n\n{text}")
+    if not full_docs:
+        static_parts.append(
+            "## ⚠️ LAZY DOCS\n\n"
+            "Heavy documentation (ARCHITECTURE.md, DEVELOPMENT.md, README.md, CHECKLISTS.md) "
+            "was not loaded for this simple conversation. Use read_file if you need them."
+        )
     static_text = "\n\n".join(static_parts)
 
     semi_stable_parts = []
@@ -890,14 +917,28 @@ def build_llm_messages(
         {"role": "user", "content": build_user_content(task)},
     ]
 
-    messages, cap_info = apply_message_token_soft_cap(messages, soft_cap_tokens)
+    # Pass dynamic sections as trimmable units (tuples of full section text)
+    dynamic_sections_list = [(s,) for s in dynamic_parts]
+    messages, cap_info = apply_message_token_soft_cap(
+        messages, soft_cap_tokens, dynamic_sections=dynamic_sections_list,
+    )
     return messages, cap_info
 
 
 def apply_message_token_soft_cap(
     messages: List[Dict[str, Any]],
     soft_cap_tokens: int,
+    dynamic_sections: Optional[List[Tuple[str, str]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Trim dynamic sections from the end when total tokens exceed soft_cap.
+
+    When ``dynamic_sections`` is provided as a list of (section_text,) tuples,
+    the function removes sections from the tail until the total is under budget.
+    Each section is wrapped so the full dynamic text can be reconstructed.
+
+    ``static_text`` and ``semi_stable_text`` are never trimmed (P1: no silent
+    truncation of core governance artifacts).
+    """
     def _estimate_message_tokens(msg: Dict[str, Any]) -> int:
         content = msg.get("content", "")
         if isinstance(content, list):
@@ -907,9 +948,75 @@ def apply_message_token_soft_cap(
         return estimate_tokens(str(content)) + 6
 
     estimated = sum(_estimate_message_tokens(m) for m in messages)
-    info: Dict[str, Any] = {"estimated_tokens_before": estimated, "estimated_tokens_after": estimated, "soft_cap_tokens": soft_cap_tokens, "trimmed_sections": []}
-    if soft_cap_tokens > 0 and estimated > soft_cap_tokens:
-        info["trimmed_sections"].append("disabled_no_silent_truncation")
+    info: Dict[str, Any] = {
+        "estimated_tokens_before": estimated,
+        "estimated_tokens_after": estimated,
+        "soft_cap_tokens": soft_cap_tokens,
+        "trimmed_sections": [],
+    }
+
+    if soft_cap_tokens <= 0 or estimated <= soft_cap_tokens:
+        return messages, info
+
+    # No dynamic sections provided — fall back to no-op with explicit warning
+    if not dynamic_sections:
+        info["trimmed_sections"].append("disabled_no_dynamic_sections_provided")
+        return messages, info
+
+    # How many tokens must we remove?
+    excess = estimated - soft_cap_tokens
+    # Safety margin: trim 10% more than excess to avoid re-hitting the cap
+    excess_with_margin = int(excess * 1.1)
+
+    # Collect section names for reporting (extract from "## header\n\ntext" format)
+    trimmed: List[str] = []
+    removed_tokens = 0
+
+    # Trim from the end (least recent / least important dynamic sections first)
+    sections_work = list(dynamic_sections)
+    while sections_work and removed_tokens < excess_with_margin:
+        section_text = sections_work.pop()
+        section_tokens = estimate_tokens(section_text)
+        # Extract section header for reporting
+        first_line = section_text.split("\n", 1)[0].strip() if section_text else "unknown"
+        trimmed.append(first_line)
+        removed_tokens += section_tokens
+
+    info["trimmed_sections"] = trimmed
+    info["removed_tokens"] = removed_tokens
+
+    # Rebuild the system message with trimmed dynamic text
+    if trimmed:
+        remaining_dynamic = "\n\n".join(sections_work) if sections_work else ""
+        # Add omission note
+        omission = (
+            f"\n\n## ⚠️ TRIMMED SECTIONS\n\n"
+            f"The following sections were trimmed to stay under the {soft_cap_tokens:,}-token "
+            f"soft cap ({len(trimmed)} sections, ~{removed_tokens:,} tokens removed):\n"
+        )
+        for t in trimmed:
+            omission += f"- {t}\n"
+
+        remaining_dynamic += omission
+
+        # Rebuild system message
+        system_msg = None
+        for msg in messages:
+            if msg.get("role") == "system":
+                system_msg = msg
+                break
+        if system_msg:
+            content = system_msg.get("content", "")
+            if isinstance(content, list):
+                # Replace the dynamic (last) text block
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        if "cache_control" not in block and estimate_tokens(block.get("text", "")) > 5000:
+                            block["text"] = remaining_dynamic
+                            break
+            info["rebuild_ok"] = True
+
+    info["estimated_tokens_after"] = sum(_estimate_message_tokens(m) for m in messages)
     return messages, info
 
 

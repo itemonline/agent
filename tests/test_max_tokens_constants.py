@@ -37,6 +37,60 @@ def test_main_loop_explicit_max_tokens():
     assert MAIN_LOOP_MAX_TOKENS >= 32_768
 
 
+def test_extract_input_tokens_from_error_parses_anthropic_style():
+    """_extract_input_tokens_from_error recovers the input count from a context-overflow error."""
+    from ouroboros.loop_llm_call import _extract_input_tokens_from_error
+
+    # Anthropic / LiteLLM style: "You passed 174081 input tokens and requested 32..."
+    err = Exception("You passed 174081 input tokens and requested 32768 output tokens")
+    assert _extract_input_tokens_from_error(err) == 174_081
+
+
+def test_extract_input_tokens_from_error_parses_passed_tokens_style():
+    """Also handles 'passed N tokens and requested' phrasing."""
+    from ouroboros.loop_llm_call import _extract_input_tokens_from_error
+
+    err = Exception("passed 100000 tokens and requested 50000")
+    assert _extract_input_tokens_from_error(err) == 100_000
+
+
+def test_extract_input_tokens_from_error_returns_none_on_unparseable():
+    from ouroboros.loop_llm_call import _extract_input_tokens_from_error
+
+    err = Exception("some random error")
+    assert _extract_input_tokens_from_error(err) is None
+
+
+def test_compute_retry_max_tokens_clamps_to_main_loop():
+    """_compute_retry_max_tokens never exceeds MAIN_LOOP_MAX_TOKENS."""
+    from ouroboros.loop_llm_call import _compute_retry_max_tokens, MAIN_LOOP_MAX_TOKENS
+
+    # Very small input → plenty of room, but clamp to MAIN_LOOP_MAX_TOKENS
+    err = Exception("You passed 100 input tokens and requested 32768")
+    result = _compute_retry_max_tokens(err)
+    assert result is not None
+    assert result <= MAIN_LOOP_MAX_TOKENS
+
+
+def test_compute_retry_max_tokens_fits_in_window():
+    """Derived max_tokens + reported input must stay under the 206K ceiling."""
+    from ouroboros.loop_llm_call import _compute_retry_max_tokens
+
+    err = Exception("You passed 174081 input tokens and requested 32768")
+    result = _compute_retry_max_tokens(err)
+    assert result is not None
+    # 174081 + result + margin(1000) <= 206848
+    assert 174_081 + result + 1_000 <= 206_848
+
+
+def test_compute_retry_max_tokens_returns_none_when_window_too_small():
+    """If input is so large that even the floor can't fit, return None."""
+    from ouroboros.loop_llm_call import _compute_retry_max_tokens
+
+    err = Exception("You passed 206000 input tokens and requested 32768")
+    assert _compute_retry_max_tokens(err) is None
+
+
 def test_vision_query_default_max_tokens():
     """VLM tools inherit the shared vision_query output budget."""
     import inspect

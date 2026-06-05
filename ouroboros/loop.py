@@ -878,6 +878,28 @@ def run_llm_loop(
             tools._ctx._current_llm_call_meta = dict(accumulated_usage.get("_last_llm_call_meta") or {})
 
             if msg is None:
+                # Auto-recovery: if failure was a context overflow, compact aggressively and retry
+                last_error = str(accumulated_usage.get("_last_llm_error", "")).lower()
+                is_overflow_failure = any(
+                    sig in last_error
+                    for sig in ["context length", "input tokens", "max_tokens", "too many tokens", "exceeds"]
+                )
+                if is_overflow_failure and round_idx < MAX_ROUNDS - 1:
+                    emit_progress("⚠️ Context overflow detected — auto-compacting and continuing.")
+                    append_jsonl(drive_logs / "events.jsonl", {
+                        "ts": utc_now_iso(),
+                        "type": "loop_context_recovery",
+                        "task_id": task_id,
+                        "round": round_idx,
+                        "error_hint": last_error[:200],
+                    })
+                    # Aggressive compaction: keep only the last 10 tool rounds
+                    from ouroboros.context_compaction import compact_tool_history
+                    messages = compact_tool_history(messages, keep_recent=10)
+                    tools._ctx.messages = messages
+                    seal_task_transcript(messages)
+                    continue  # next round with compacted context
+
                 fallback_model = os.environ.get("OUROBOROS_MODEL_FALLBACK", "").strip()
                 if not fallback_model or fallback_model == active_model:
                     local_tag = " (local)" if active_use_local else ""
