@@ -176,7 +176,18 @@ loadVersion();
 
     captureFrozenBaseline();
 
+    // PyWebView (desktop) does not support dvh units or visualViewport.
+    // Detect it and force pixel-based height so the layout fills the window.
+    const isPyWebView = !!(window.pywebview);
+    const isMobile = window.innerWidth <= 640;
+
     const updateVvh = () => {
+        if (isPyWebView) {
+            // Desktop WebView: use innerHeight (always reliable)
+            const h = Math.max(320, window.innerHeight);
+            vvhStyle.textContent = ':root{--vvh:' + h + 'px}';
+            return;
+        }
         const viewport = window.visualViewport;
         const h = viewport ? viewport.height : window.innerHeight;
 
@@ -212,11 +223,17 @@ loadVersion();
             vvhStyle.textContent = ':root{--vvh:100dvh}';
         }
     };
-    if (window.visualViewport) {
+
+    if (isPyWebView) {
+        // Desktop WebView: update on resize only (no visualViewport)
+        window.addEventListener('resize', updateVvh);
+    } else if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', updateVvh);
         window.visualViewport.addEventListener('scroll', updateVvh);
+        window.addEventListener('resize', updateVvh);
+    } else {
+        window.addEventListener('resize', updateVvh);
     }
-    window.addEventListener('resize', updateVvh);
     window.addEventListener('orientationchange', () => {
         frozenBaseline = 0;
         captureFrozenBaseline();

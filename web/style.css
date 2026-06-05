@@ -63,7 +63,7 @@
     --button-padding-x: 16px;
     --button-font-size: 13px;
     --button-min-height: 34px;
-    --vvh: 100dvh;
+    --vvh: 100vh; /* Fallback for environments that do not support dvh (e.g. PyWebView/desktop WebView). JS corrects to pixel value on load. */
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
